@@ -625,6 +625,37 @@ describe('LocalSubagentInvocation', () => {
       );
     });
 
+    it.each([
+      {
+        label: 'AbortError',
+        createError: () => {
+          const err = new Error('Upstream fetch timed out');
+          err.name = 'AbortError';
+          return err;
+        },
+      },
+      {
+        label: 'cancellation-shaped message',
+        createError: () => new Error('Aborted by remote host'),
+      },
+    ])(
+      'should return error result for unrelated $label while signal is active',
+      async ({ createError }) => {
+        const error = createError();
+        mockExecutorInstance.run.mockRejectedValue(error);
+
+        const controller = new AbortController();
+        const result = await invocation.execute({
+          abortSignal: controller.signal,
+          updateOutput,
+        });
+
+        expect(result.llmContent).toContain(error.message);
+        const display = result.returnDisplay as SubagentProgress;
+        expect(display.state).toBe(SubagentState.ERROR);
+      },
+    );
+
     it('should fail fast with AbortError without creating executor when signal is already aborted', async () => {
       const controller = new AbortController();
       controller.abort();

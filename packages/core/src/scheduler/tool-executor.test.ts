@@ -220,7 +220,7 @@ describe('ToolExecutor', () => {
     });
   });
 
-  it('should return cancelled result when executeToolWithHooks rejects with AbortError', async () => {
+  it('should return cancelled result when executeToolWithHooks rejects with AbortError and signal is aborted', async () => {
     const mockTool = new MockTool({
       name: 'webSearchTool',
       description: 'Mock web search',
@@ -247,9 +247,12 @@ describe('ToolExecutor', () => {
       startTime: Date.now(),
     };
 
+    const controller = new AbortController();
+    controller.abort();
+
     const result = await executor.execute({
       call: scheduledCall,
-      signal: new AbortController().signal,
+      signal: controller.signal,
       onUpdateToolCall: vi.fn(),
     });
 
@@ -261,7 +264,7 @@ describe('ToolExecutor', () => {
     }
   });
 
-  it('should return cancelled result when executeToolWithHooks rejects with "Operation cancelled by user" message', async () => {
+  it('should return cancelled result when executeToolWithHooks rejects with "Operation cancelled by user" message and signal is aborted', async () => {
     const mockTool = new MockTool({
       name: 'someTool',
       description: 'Mock',
@@ -287,9 +290,12 @@ describe('ToolExecutor', () => {
       startTime: Date.now(),
     };
 
+    const controller = new AbortController();
+    controller.abort();
+
     const result = await executor.execute({
       call: scheduledCall,
-      signal: new AbortController().signal,
+      signal: controller.signal,
       onUpdateToolCall: vi.fn(),
     });
 
@@ -298,6 +304,85 @@ describe('ToolExecutor', () => {
       const response = result.response.responseParts[0]?.functionResponse
         ?.response as Record<string, unknown>;
       expect(response['error']).toContain('User cancelled tool execution.');
+    }
+  });
+
+  it('should return error result when executeToolWithHooks rejects with AbortError while signal is active', async () => {
+    const mockTool = new MockTool({
+      name: 'webSearchTool',
+      description: 'Mock web search',
+    });
+    const invocation = mockTool.build({});
+
+    const abortErr = new Error('Request timed out upstream.');
+    abortErr.name = 'AbortError';
+    vi.mocked(coreToolHookTriggers.executeToolWithHooks).mockRejectedValue(
+      abortErr,
+    );
+
+    const scheduledCall: ScheduledToolCall = {
+      status: CoreToolCallStatus.Scheduled,
+      request: {
+        callId: 'call-unrelated-abort',
+        name: 'webSearchTool',
+        args: {},
+        isClientInitiated: false,
+        prompt_id: 'prompt-unrelated-abort',
+      },
+      tool: mockTool,
+      invocation: invocation as unknown as AnyToolInvocation,
+      startTime: Date.now(),
+    };
+
+    const result = await executor.execute({
+      call: scheduledCall,
+      signal: new AbortController().signal,
+      onUpdateToolCall: vi.fn(),
+    });
+
+    expect(result.status).toBe(CoreToolCallStatus.Error);
+    if (result.status === CoreToolCallStatus.Error) {
+      expect(result.response.errorType).toBe(ToolErrorType.UNHANDLED_EXCEPTION);
+      expect(result.response.error?.message).toBe(abortErr.message);
+    }
+  });
+
+  it('should return error result when executeToolWithHooks rejects with cancellation-shaped text while signal is active', async () => {
+    const mockTool = new MockTool({
+      name: 'someTool',
+      description: 'Mock',
+    });
+    const invocation = mockTool.build({});
+
+    const cancelErr = new Error('Operation cancelled by user');
+    vi.mocked(coreToolHookTriggers.executeToolWithHooks).mockRejectedValue(
+      cancelErr,
+    );
+
+    const scheduledCall: ScheduledToolCall = {
+      status: CoreToolCallStatus.Scheduled,
+      request: {
+        callId: 'call-unrelated-cancel-msg',
+        name: 'someTool',
+        args: {},
+        isClientInitiated: false,
+        prompt_id: 'prompt-unrelated-cancel-msg',
+      },
+      tool: mockTool,
+      invocation: invocation as unknown as AnyToolInvocation,
+      startTime: Date.now(),
+    };
+
+    const result = await executor.execute({
+      call: scheduledCall,
+      signal: new AbortController().signal,
+      onUpdateToolCall: vi.fn(),
+    });
+
+    expect(result.status).toBe(CoreToolCallStatus.Error);
+    if (result.status === CoreToolCallStatus.Error) {
+      expect(result.response.errorType).toBe(ToolErrorType.UNHANDLED_EXCEPTION);
+      expect(result.response.error?.message).toBe(cancelErr.message);
     }
   });
 

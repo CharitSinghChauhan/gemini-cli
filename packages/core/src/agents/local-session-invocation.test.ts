@@ -1018,7 +1018,7 @@ describe('LocalSessionInvocation', () => {
       abortError.name = 'AbortError';
       const mockSession = setupMockSession({ error: abortError });
       const params = { query: 'mark cancelled' };
-      const signal = new AbortController().signal;
+      const controller = new AbortController();
       const updateOutput = vi.fn();
       const invocation = new LocalSessionInvocation(
         testDefinition,
@@ -1028,7 +1028,7 @@ describe('LocalSessionInvocation', () => {
       );
 
       const executePromise = invocation.execute({
-        abortSignal: signal,
+        abortSignal: controller.signal,
         updateOutput,
       });
 
@@ -1041,6 +1041,8 @@ describe('LocalSessionInvocation', () => {
         type: 'TOOL_CALL_START',
         data: { name: 'running_tool', args: {} },
       });
+
+      controller.abort();
 
       await expect(executePromise).rejects.toThrow('Aborted');
 
@@ -1058,6 +1060,45 @@ describe('LocalSessionInvocation', () => {
         }),
       );
     });
+
+    it.each([
+      {
+        label: 'AbortError',
+        createError: () => {
+          const err = new Error('Upstream fetch timed out');
+          err.name = 'AbortError';
+          return err;
+        },
+      },
+      {
+        label: 'cancellation-shaped message',
+        createError: () => new Error('Aborted by remote host'),
+      },
+    ])(
+      'should return error result for unrelated $label while signal is active',
+      async ({ createError }) => {
+        const error = createError();
+        setupMockSession({ error });
+        const params = { query: 'unrelated abort' };
+        const controller = new AbortController();
+        const updateOutput = vi.fn();
+        const invocation = new LocalSessionInvocation(
+          testDefinition,
+          mockContext,
+          params,
+          mockMessageBus,
+        );
+
+        const result = await invocation.execute({
+          abortSignal: controller.signal,
+          updateOutput,
+        });
+
+        expect(result.llmContent).toContain(error.message);
+        const display = result.returnDisplay as SubagentProgress;
+        expect(display.state).toBe('error');
+      },
+    );
 
     it('should include session.agentId in ToolResult.data on success', async () => {
       const successSession = setupMockSession({});

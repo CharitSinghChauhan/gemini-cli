@@ -3143,6 +3143,79 @@ describe('LocalAgentExecutor', () => {
       expect(mockSendMessageStream).toHaveBeenCalledTimes(2);
     });
 
+    it('should enter TIMEOUT recovery when a tool call is cancelled by deadline expiry', async () => {
+      const definition = createTestDefinition([LS_TOOL_NAME], {
+        maxTimeMinutes: 0.5,
+      });
+      const executor = await LocalAgentExecutor.create(
+        definition,
+        mockConfig,
+        onActivity,
+      );
+
+      mockModelResponse([
+        { name: LS_TOOL_NAME, args: { path: '.' }, id: 't1' },
+      ]);
+
+      mockScheduleAgentTools.mockImplementationOnce(
+        async (_ctx, requests: ToolCallRequestInfo[]) => {
+          await vi.advanceTimersByTimeAsync(31 * 1000);
+          return [
+            {
+              status: 'cancelled',
+              request: requests[0],
+              tool: {} as AnyDeclarativeTool,
+              invocation: {} as unknown as AnyToolInvocation,
+              response: {
+                callId: 't1',
+                resultDisplay: 'Cancelled',
+                responseParts: [],
+                error: undefined,
+                errorType: undefined,
+                contentLength: undefined,
+              },
+            },
+          ];
+        },
+      );
+
+      mockModelResponse([], 'Recovery attempted');
+
+      const output = await executor.run(
+        { goal: 'Tool timeout recovery test' },
+        signal,
+      );
+
+      expect(output.terminate_reason).toBe(AgentTerminateMode.TIMEOUT);
+      expect(mockSendMessageStream).toHaveBeenCalledTimes(2);
+    });
+
+    it('should enter TIMEOUT recovery when a model call throws a non-AbortError after deadline expiry', async () => {
+      const definition = createTestDefinition([LS_TOOL_NAME], {
+        maxTimeMinutes: 0.5,
+      });
+      const executor = await LocalAgentExecutor.create(
+        definition,
+        mockConfig,
+        onActivity,
+      );
+
+      mockSendMessageStream.mockImplementationOnce(async () => {
+        await vi.advanceTimersByTimeAsync(31 * 1000);
+        throw new Error('Connection reset after deadline');
+      });
+
+      mockModelResponse([], 'Recovery attempted');
+
+      const output = await executor.run(
+        { goal: 'Model error after deadline test' },
+        signal,
+      );
+
+      expect(output.terminate_reason).toBe(AgentTerminateMode.TIMEOUT);
+      expect(mockSendMessageStream).toHaveBeenCalledTimes(2);
+    });
+
     it('should terminate when AbortSignal is triggered', async () => {
       const definition = createTestDefinition();
       const executor = await LocalAgentExecutor.create(definition, mockConfig);
