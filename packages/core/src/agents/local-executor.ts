@@ -427,9 +427,12 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
       );
 
     if (aborted) {
+      const terminateReason = timeoutSignal.aborted
+        ? AgentTerminateMode.TIMEOUT
+        : AgentTerminateMode.ABORTED;
       return {
         status: 'stop',
-        terminateReason: AgentTerminateMode.ABORTED,
+        terminateReason,
         finalResult: null,
       };
     }
@@ -891,13 +894,8 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
         duration_ms: Date.now() - startTime,
       };
     } catch (error) {
-      // Check if the error is an AbortError caused by our internal timeout.
-      if (
-        error instanceof Error &&
-        error.name === 'AbortError' &&
-        deadlineTimer.signal.aborted &&
-        !signal.aborted // Ensure the external signal was not the cause
-      ) {
+      // Check if the error occurred after our internal timeout fired.
+      if (deadlineTimer.signal.aborted && !signal.aborted) {
         terminateReason = AgentTerminateMode.TIMEOUT;
 
         // Also use the unified recovery logic here

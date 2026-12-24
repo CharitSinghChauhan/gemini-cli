@@ -299,6 +299,7 @@ export class LocalSessionInvocation extends BaseToolInvocation<
     };
 
     let session: LocalSubagentSession | undefined;
+    let sessionAbortError: Error | undefined;
     let unsubscribeParent: (() => void) | undefined;
     let abortListener: (() => void) | undefined;
 
@@ -322,6 +323,7 @@ export class LocalSessionInvocation extends BaseToolInvocation<
         void Promise.resolve(activeSession.abort()).catch(() => {});
         const cancelError = new Error('Operation cancelled by user');
         cancelError.name = 'AbortError';
+        sessionAbortError = cancelError;
         throw cancelError;
       }
       abortListener = () => {
@@ -366,6 +368,7 @@ export class LocalSessionInvocation extends BaseToolInvocation<
 
         const cancelError = new Error('Operation cancelled by user');
         cancelError.name = 'AbortError';
+        sessionAbortError = cancelError;
         throw cancelError;
       }
 
@@ -396,12 +399,7 @@ ${output.result}${earlyTerminationNote ? `\n\n${earlyTerminationNote}` : ''}`;
         ...(session.agentId ? { data: { agentId: session.agentId } } : {}),
       };
     } catch (error) {
-      const rawErrorMessage =
-        error instanceof Error ? error.message : String(error);
-
-      const isAbort =
-        (error instanceof Error && error.name === 'AbortError') ||
-        rawErrorMessage.includes('Aborted');
+      const isAbort = signal.aborted || error === sessionAbortError;
 
       const errorSummary = formatSubagentErrorSummary(error);
 

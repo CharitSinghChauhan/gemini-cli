@@ -179,12 +179,8 @@ export class ToolExecutor {
           }
         } catch (executionError: unknown) {
           spanMetadata.error = executionError;
-          const abortedByError =
-            isAbortError(executionError) ||
-            (executionError instanceof Error &&
-              executionError.message.includes('Operation cancelled by user'));
 
-          if (signal.aborted || abortedByError) {
+          if (signal.aborted) {
             completedToolCall = await this.createCancelledResult(
               call,
               isAbortError(executionError)

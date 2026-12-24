@@ -115,6 +115,7 @@ export class LocalSubagentInvocation extends BaseToolInvocation<
     let attemptedToolCalls = 0;
     let completedToolCalls = 0;
     let executor: LocalAgentExecutor<z.ZodUnknown> | undefined;
+    let executorAbortError: Error | undefined;
 
     try {
       if (updateOutput) {
@@ -316,6 +317,7 @@ export class LocalSubagentInvocation extends BaseToolInvocation<
 
         const cancelError = new Error('Operation cancelled by user');
         cancelError.name = 'AbortError';
+        executorAbortError = cancelError;
         throw cancelError;
       }
 
@@ -346,14 +348,9 @@ ${output.result}${earlyTerminationNote ? `\n\n${earlyTerminationNote}` : ''}`;
         data: { agentId: executor.agentId },
       };
     } catch (error) {
-      const rawErrorMessage =
-        error instanceof Error ? error.message : String(error);
-
       debugLogger.error(`Subagent '${this.definition.name}' failed:`, error);
 
-      const isAbort =
-        (error instanceof Error && error.name === 'AbortError') ||
-        rawErrorMessage.includes('Aborted');
+      const isAbort = signal.aborted || error === executorAbortError;
 
       const errorSummary = formatSubagentErrorSummary(error);
 
