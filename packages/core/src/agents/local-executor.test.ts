@@ -3216,6 +3216,138 @@ describe('LocalAgentExecutor', () => {
       expect(mockSendMessageStream).toHaveBeenCalledTimes(2);
     });
 
+    it('should return ABORTED without recovery when parent and deadline abort together during a model call', async () => {
+      const definition = createTestDefinition([LS_TOOL_NAME], {
+        maxTimeMinutes: 0.5,
+      });
+      const executor = await LocalAgentExecutor.create(
+        definition,
+        mockConfig,
+        onActivity,
+      );
+
+      mockSendMessageStream.mockImplementationOnce(async () =>
+        (async function* () {
+          await vi.advanceTimersByTimeAsync(31 * 1000);
+          abortController.abort();
+          yield {
+            type: StreamEventType.CHUNK,
+            value: createMockResponseChunk([
+              { text: 'Still finishing...', thought: true },
+            ]),
+          } as StreamEvent;
+        })(),
+      );
+
+      const output = await executor.run(
+        { goal: 'Same-tick model abort test' },
+        signal,
+      );
+
+      expect(output.terminate_reason).toBe(AgentTerminateMode.ABORTED);
+      expect(mockSendMessageStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return ABORTED without recovery when parent and deadline abort together during a cancelled tool call', async () => {
+      const definition = createTestDefinition([LS_TOOL_NAME], {
+        maxTimeMinutes: 0.5,
+      });
+      const executor = await LocalAgentExecutor.create(
+        definition,
+        mockConfig,
+        onActivity,
+      );
+
+      mockModelResponse([
+        { name: LS_TOOL_NAME, args: { path: '.' }, id: 't1' },
+      ]);
+
+      mockScheduleAgentTools.mockImplementationOnce(
+        async (_ctx, requests: ToolCallRequestInfo[]) => {
+          await vi.advanceTimersByTimeAsync(31 * 1000);
+          abortController.abort();
+          return [
+            {
+              status: 'cancelled',
+              request: requests[0],
+              tool: {} as AnyDeclarativeTool,
+              invocation: {} as unknown as AnyToolInvocation,
+              response: {
+                callId: 't1',
+                resultDisplay: 'Cancelled',
+                responseParts: [],
+                error: undefined,
+                errorType: undefined,
+                contentLength: undefined,
+              },
+            },
+          ];
+        },
+      );
+
+      const output = await executor.run(
+        { goal: 'Same-tick cancelled tool abort test' },
+        signal,
+      );
+
+      expect(output.terminate_reason).toBe(AgentTerminateMode.ABORTED);
+      expect(mockSendMessageStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return ABORTED without recovery when parent and deadline abort together before the next turn', async () => {
+      const definition = createTestDefinition([LS_TOOL_NAME], {
+        maxTimeMinutes: 0.5,
+      });
+      const executor = await LocalAgentExecutor.create(
+        definition,
+        mockConfig,
+        onActivity,
+      );
+
+      mockModelResponse([
+        { name: LS_TOOL_NAME, args: { path: '.' }, id: 't1' },
+      ]);
+
+      mockScheduleAgentTools.mockImplementationOnce(
+        async (_ctx, requests: ToolCallRequestInfo[]) => {
+          await vi.advanceTimersByTimeAsync(31 * 1000);
+          abortController.abort();
+          return [
+            {
+              status: 'success',
+              request: requests[0],
+              tool: {} as AnyDeclarativeTool,
+              invocation: {} as unknown as AnyToolInvocation,
+              response: {
+                callId: 't1',
+                resultDisplay: 'Done',
+                responseParts: [
+                  {
+                    functionResponse: {
+                      id: 't1',
+                      name: LS_TOOL_NAME,
+                      response: { output: 'ok' },
+                    },
+                  },
+                ],
+                error: undefined,
+                errorType: undefined,
+                contentLength: 2,
+              },
+            },
+          ];
+        },
+      );
+
+      const output = await executor.run(
+        { goal: 'Same-tick next-turn abort test' },
+        signal,
+      );
+
+      expect(output.terminate_reason).toBe(AgentTerminateMode.ABORTED);
+      expect(mockSendMessageStream).toHaveBeenCalledTimes(1);
+    });
+
     it('should terminate when AbortSignal is triggered', async () => {
       const definition = createTestDefinition();
       const executor = await LocalAgentExecutor.create(definition, mockConfig);
