@@ -142,6 +142,18 @@ export function createUnauthorizedToolError(toolName: string): string {
   return `Unauthorized tool call: '${toolName}' is not available to this agent.`;
 }
 
+function getAbortTerminateReason(
+  parentSignal: AbortSignal,
+  timeoutSignal: AbortSignal,
+): AgentTerminateMode.ABORTED | AgentTerminateMode.TIMEOUT {
+  if (parentSignal.aborted) {
+    return AgentTerminateMode.ABORTED;
+  }
+  return timeoutSignal.aborted
+    ? AgentTerminateMode.TIMEOUT
+    : AgentTerminateMode.ABORTED;
+}
+
 /**
  * Executes an agent loop based on an {@link AgentDefinition}.
  *
@@ -363,6 +375,7 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
     currentMessage: Content,
     turnCounter: number,
     combinedSignal: AbortSignal,
+    parentSignal: AbortSignal,
     timeoutSignal: AbortSignal, // Pass the timeout controller's signal
     onWaitingForConfirmation?: (waiting: boolean) => void,
   ): Promise<AgentTurnResult> {
@@ -392,12 +405,9 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
     );
 
     if (combinedSignal.aborted) {
-      const terminateReason = timeoutSignal.aborted
-        ? AgentTerminateMode.TIMEOUT
-        : AgentTerminateMode.ABORTED;
       return {
         status: 'stop',
-        terminateReason,
+        terminateReason: getAbortTerminateReason(parentSignal, timeoutSignal),
         finalResult: null, // 'run' method will set the final timeout string
       };
     }
@@ -427,12 +437,9 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
       );
 
     if (aborted) {
-      const terminateReason = timeoutSignal.aborted
-        ? AgentTerminateMode.TIMEOUT
-        : AgentTerminateMode.ABORTED;
       return {
         status: 'stop',
-        terminateReason,
+        terminateReason: getAbortTerminateReason(parentSignal, timeoutSignal),
         finalResult: null,
       };
     }
@@ -541,6 +548,7 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
         recoveryMessage,
         turnCounter, // This will be the "last" turn number
         combinedSignal,
+        externalSignal,
         graceTimeoutController.signal, // Pass grace signal to identify a *grace* timeout
         onWaitingForConfirmation,
       );
@@ -752,10 +760,10 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
 
           // Check for timeout or external abort.
           if (combinedSignal.aborted) {
-            // Determine which signal caused the abort.
-            terminateReason = deadlineTimer.signal.aborted
-              ? AgentTerminateMode.TIMEOUT
-              : AgentTerminateMode.ABORTED;
+            terminateReason = getAbortTerminateReason(
+              signal,
+              deadlineTimer.signal,
+            );
             break;
           }
 
@@ -764,6 +772,7 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
             currentMessage,
             turnCounter++,
             combinedSignal,
+            signal,
             deadlineTimer.signal,
             onWaitingForConfirmation,
           );
